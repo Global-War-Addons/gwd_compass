@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Strings of the gwd_compass addon (русский). The same ids in text\rus and text\eng. -->
+<string_table>
+    <string id="ui_mm_gwd_compass">
+        <text>Тактический компас</text>
+    </string>
+    <string id="ui_mm_gwd_compass_enabled">
+        <text>Показывать компас</text>
+    </string>
+    <string id="ui_mm_gwd_compass_enabled_hint">
+        <text>Лента с метками вверху экрана: задания, тайники, свои метки.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_hide_in_dialogs">
+        <text>Прятать в окнах</text>
+    </string>
+    <string id="ui_mm_gwd_compass_hide_in_dialogs_hint">
+        <text>Скрывать ленту в инвентаре, ПДА и диалогах.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_distance">
+        <text>Расстояние у центральной метки</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_distance_hint">
+        <text>Показывать под лентой расстояние до метки, на которую вы смотрите.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_fade_by_distance">
+        <text>Прозрачность по расстоянию</text>
+    </string>
+    <string id="ui_mm_gwd_compass_fade_by_distance_hint">
+        <text>Чем дальше метка, тем она прозрачнее.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_edge_arrows">
+        <text>Стрелки у краёв</text>
+    </string>
+    <string id="ui_mm_gwd_compass_edge_arrows_hint">
+        <text>Метка за пределами ленты (больше 90 градусов от взгляда) показывается стрелкой у края.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_tasks">
+        <text>Метки заданий</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_tasks_hint">
+        <text>Цели заданий из ПДА.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_treasures">
+        <text>Метки тайников</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_treasures_hint">
+        <text>Тайники, отмеченные на карте.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_marks">
+        <text>Свои метки</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_marks_hint">
+        <text>Метки аддона «Свои метки на карте» (gwd_waypoints).</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_unique">
+        <text>Уникальные НПС</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_unique_hint">
+        <text>Иконки торговцев, барменов, механиков, медиков, проводников, лидеров и квестовых НПС — как на карте ПДА. База ставит их только дружественным НПС.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_relations">
+        <text>Метки НПС по отношению</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_relations_hint">
+        <text>Маленькие треугольники над НПС рядом с вами: зелёный — друг, жёлтый — нейтрал, красный — враг. Нужен обновлённый движок (level.map_spots). Меток много, по умолчанию выключено.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_bodies">
+        <text>Трупы</text>
+    </string>
+    <string id="ui_mm_gwd_compass_show_bodies_hint">
+        <text>Серые треугольники над телами поблизости (до 60 м). По умолчанию выключено.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_pos_y">
+        <text>Положение по вертикали</text>
+    </string>
+    <string id="ui_mm_gwd_compass_pos_y_hint">
+        <text>Расстояние ленты от верхнего края экрана (в точках интерфейса 1024x768).</text>
+    </string>
+    <string id="ui_mm_gwd_compass_width">
+        <text>Ширина ленты</text>
+    </string>
+    <string id="ui_mm_gwd_compass_width_hint">
+        <text>Ширина ленты (в точках интерфейса 1024x768).</text>
+    </string>
+    <string id="ui_mm_gwd_compass_max_dist_task">
+        <text>Дальность меток заданий, м</text>
+    </string>
+    <string id="ui_mm_gwd_compass_max_dist_task_hint">
+        <text>Метки заданий дальше этого расстояния не показываются.</text>
+    </string>
+    <string id="ui_mm_gwd_compass_max_dist_treasure">
+        <text>Дальность меток тайников, м</text>
+    </string>
+    <string id="ui_mm_gwd_compass_max_dist_treasure_hint">
+        <text>Метки тайников дальше этого расстояния не показываются.</text>
+    </string>
+    <string id="st_gwd_compass_dir_n">
+        <text>С</text>
+    </string>
+    <string id="st_gwd_compass_dir_ne">
+        <text>СВ</text>
+    </string>
+    <string id="st_gwd_compass_dir_e">
+        <text>В</text>
+    </string>
+    <string id="st_gwd_compass_dir_se">
+        <text>ЮВ</text>
+    </string>
+    <string id="st_gwd_compass_dir_s">
+        <text>Ю</text>
+    </string>
+    <string id="st_gwd_compass_dir_sw">
+        <text>ЮЗ</text>
+    </string>
+    <string id="st_gwd_compass_dir_w">
+        <text>З</text>
+    </string>
+    <string id="st_gwd_compass_dir_nw">
+        <text>СЗ</text>
+    </string>
+    <string id="st_gwd_compass_dist_fmt">
+        <text>%d м</text>
+    </string>
+</string_table>

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.zip binary
+# Lua scripts keep CRLF like the scripts of the game (GlobalWar/gamedata/scripts)
+*.script text eol=crlf

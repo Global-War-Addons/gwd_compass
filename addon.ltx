@@ -1,0 +1,27 @@
+; Манифест аддона. Тот же файл кладётся в корень пакета (zip) каждой версии.
+; Формат и поля: wiki/doc/plugins/manifest.md. Комментарий - от ";" или "//" до конца строки
+; (движок режет "//" везде, поэтому ссылок https:// в этом файле нет - они в catalog/catalog.ltx).
+; План аддона: plans/addons_gwd_wave/spec.md, раздел А7 (папка воркспейса plans).
+;
+; gwd_compass - тактический компас: лента вверху экрана со сторонами света и метками (задания, тайники, свои метки,
+; по желанию метки отношений НПС), расстояние у центральной метки, прозрачность по расстоянию, стрелки у краёв.
+; Полный набор меток карты - на движке с level.map_spots; на старом движке урезанный режим (см. README).
+
+[addon]
+id       = gwd_compass  ; = имя репо: a-z 0-9 _, до 64 символов; префикс gwd_ - аддоны команды
+version  = 0.1.0        ; MAJOR.MINOR.PATCH; релиз этой версии - тег v0.1.0
+type     = script       ; content | graphics | audio | script | ui | localization | library | location
+api_min  = 0.1.0        ; версия API аддонов, под которую написан КОД аддона (GWP_API_VERSION в gwp_api.h)
+game     = Global-War-Dev ; релизы игры, для которых аддон: лаунчер ставит его только туда
+; game_version =        ; замен файлов базы целиком у аддона нет, правок базы нет
+; depends      =        ; жёстких зависимостей нет (gwd_waypoints - по желанию, через addons.is_loaded)
+; load_after   =
+
+; Опасные возможности Lua-кода. Аддону они не нужны.
+[capabilities]
+; fs_write
+; ffi
+; os_exec
+
+[lua]                   ; Lua-часть, которую движок запускает сам
+entry = gwd_compass_main ; gamedata\scripts\gwd_compass_main.script с on_load(ctx) и on_unload(ctx)

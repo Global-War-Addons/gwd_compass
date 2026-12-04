@@ -1,0 +1,146 @@
+; gwd_compass: what the compass shows (read by gwd_compass_sources.script on addon start).
+; A category = a set of map spot types (the white list), a shape and a colour of the mark, a default limit of the
+; distance (m). The order of [categories] list matters: one mark per object, the first category that found it wins.
+; The spot types are the ones of configs\ui\map_spots.xml (and of the addons, see the type= of their spots).
+; The engine without level.map_spots (reduced mode) uses "fallback" instead of the spot types (see README).
+;
+; Keys of a category section:
+;   types    - spot types (comma separated); all of them are asked with level.map_spots(type)
+;   shape    - diamond | ring | flag | triangle (white textures tinted with color)
+;   texture  - a texture or a texture id of the UI (ui_inGame2_PDA_icon_...) instead of the shape
+;   color    - r, g, b (0..255); 255, 255, 255 keeps the colours of a texture
+;   size     - the height of the mark on the tape (px of the 1024x768 HUD), default 24
+;   max_dist - the default limit of the distance, m
+;   opt      - the check option (tab "gwd_compass") that turns the category on; no key - always on
+;   dist_opt - the track option that sets the limit of the distance (overrides max_dist); no key - max_dist
+;   source   - waypoints: the own marks are taken from gwd_waypoints (gwd_waypoints_core.each) when it is loaded;
+;              the types below are then a spare way (the same marks are not shown twice)
+;   fallback - tasks | treasure: what the category shows when the engine has no level.map_spots
+
+[settings]
+; The angle (degrees, clockwise from the +Z axis of the level) where the north of the compass is. 0 - north is +Z.
+; If the directions on the tape do not match the PDA map, set 90 / 180 / 270 here.
+north_offset_deg = 0
+
+[categories]
+list = task, treasure, player, trader, barmen, mechanic, medic, guide, leader, quest_npc, friend, neutral, enemy, deadbody
+
+[task]
+types    = storyline_task_location, secondary_task_location, storyline_task_location_complex_timer, secondary_task_location_complex_timer, primary_task_location, third_task_location, ui_storyline_task_blink, ui_secondary_task_blink, red_location, green_location, blue_location, yellow_location
+shape    = diamond
+color    = 255, 215, 60
+max_dist = 800
+opt      = show_tasks
+dist_opt = max_dist_task
+fallback = tasks
+
+[treasure]
+types    = treasure
+shape    = ring
+color    = 255, 160, 40
+max_dist = 150
+opt      = show_treasures
+dist_opt = max_dist_treasure
+fallback = treasure
+
+[player]
+types    = gwd_waypoint_mark, gwd_waypoint_exclam, gwd_waypoint_person, gwd_waypoint_secret
+shape    = flag
+color    = 90, 210, 255
+max_dist = 2000
+opt      = show_marks
+source   = waypoints
+
+; Unique NPCs (the base puts these spots on friendly traders, barmen, mechanics, guides, medics, leaders and quest
+; NPCs: stalker_generic.script, sim_squad.script). The mark is the PDA icon of the role (texture), not tinted.
+; They go before the relation categories: the same NPC shows its role, not a triangle.
+[trader]
+types    = ui_pda2_trader_location
+texture  = ui_inGame2_PDA_icon_Stalker_Trader
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[barmen]
+types    = ui_pda2_barmen_location
+texture  = ui_inGame2_PDA_icon_Stalker_barmen
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[mechanic]
+types    = ui_pda2_mechanic_location
+texture  = ui_inGame2_PDA_icon_Stalker_machanik
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[medic]
+types    = ui_pda2_medic_location
+texture  = ui_inGame2_PDA_icon_Stalker_Medic
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[guide]
+types    = ui_pda2_scout_location
+texture  = ui_inGame2_PDA_icon_Stalker_guide
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[leader]
+types    = ui_pda2_leader_location
+texture  = ui_inGame2_PDA_icon_leader
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+[quest_npc]
+types    = ui_pda2_quest_npc_location
+texture  = ui_inGame2_PDA_icon_Stalker_VIP
+color    = 255, 255, 255
+size     = 20
+max_dist = 300
+opt      = show_unique
+
+; Automatic relation spots of NPCs (the engine puts them on the NPCs it shows on the minimap: friend_location,
+; neutral_location, enemy_location - RELATION_REGISTRY spot names). Small triangles: green friend, yellow neutral,
+; red enemy. Off by default (option), they are many.
+[friend]
+types    = friend_location
+shape    = triangle
+color    = 80, 220, 80
+size     = 11
+max_dist = 120
+opt      = show_relations
+
+[neutral]
+types    = neutral_location
+shape    = triangle
+color    = 240, 210, 60
+size     = 11
+max_dist = 120
+opt      = show_relations
+
+[enemy]
+types    = enemy_location
+shape    = triangle
+color    = 235, 60, 50
+size     = 11
+max_dist = 120
+opt      = show_relations
+
+[deadbody]
+types    = deadbody_location
+shape    = triangle
+color    = 150, 150, 150
+size     = 9
+max_dist = 60
+opt      = show_bodies

@@ -1,0 +1,368 @@
+-- gwd_compass_sources - what the compass shows: the list of marks (a position on the level + a category).
+--
+-- The list is rebuilt about once per second and on the events map_spot_on_added / map_spot_on_removed (the caller,
+-- gwd_compass_main, decides when); the compass only reads it every frame (entries[1..count()]).
+--
+-- Sources (the categories live in configs\gwd_compass\spots.ltx, the white list of the spot types is there):
+--   * the engine with level.map_spots(type): every map spot of a listed type (tasks, stashes, own marks, optionally
+--     the role spots of unique NPCs, the automatic relation spots of NPCs and bodies);
+--   * the old engine (no level.map_spots): the reduced mode - the targets of the native tasks (task_manager), the
+--     turn-in point of the ready tasks of addons (addons.tasks), the stashes near the player (inventory boxes with
+--     the spot "treasure", online only);
+--   * the own marks of gwd_waypoints - always through its export (gwd_waypoints_core.each) when the addon is loaded.
+-- One mark per object: the first category that found the object wins (the order of [categories] list in the ltx).
+
+local ADDON_ID = "gwd_compass"
+local INI_NAME = "gwd_compass\\spots.ltx"
+
+-- The size of the list shown on the tape: the nearest marks only
+MAX_MARKS = 32
+-- The list is never longer than this while it is collected (a safety net against a huge list of spots)
+local MAX_COLLECT = 160
+-- A mark is dropped from the list when it is this much farther than its limit (the tape checks the exact limit)
+local DROP_FACTOR = 1.25
+
+-- shape name of the ltx -> texture of the tape (a "texture" key of the ltx replaces the shape)
+local SHAPES = {
+  diamond = "ui\\ui_gwd_compass_mark_diamond",
+  ring = "ui\\ui_gwd_compass_mark_ring",
+  flag = "ui\\ui_gwd_compass_mark_flag",
+  triangle = "ui\\ui_gwd_compass_mark_triangle"
+}
+local DEFAULT_SHAPE = "diamond"
+-- The height of a mark on the tape (px of the 1024x768 HUD) when the ltx has no "size"
+DEFAULT_SIZE = 24
+
+-- Marks of the list: {x, z, cat, r, g, b, maxd, d}. The tables are reused (the list is rebuilt every second)
+entries = {}
+
+local n = 0
+local categories = {} -- from the ltx: {id, types, tex, r, g, b, maxd, opt, dist_opt, waypoints, fallback}
+local cfg = {} -- the options of gwd_compass_main (the same table): show_*, max_dist_*
+local seen = {} -- object id -> true while the list is being collected
+local cur_level = ""
+local wp_cat = nil
+local wp_colors = nil
+local north_offset = 0
+-- The player position of the current rebuild (push drops the marks that are too far)
+local cur_ax, cur_az = 0, 0
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] " .. fmt, ...)
+end
+
+local function split(s)
+  local out = {}
+  if s then
+    for word in string.gmatch(s, "[^,%s]+") do
+      out[#out + 1] = word
+    end
+  end
+  return out
+end
+
+local function ini_str(ini, section, key)
+  if ini:section_exist(section) and ini:line_exist(section, key) then
+    return ini:r_string(section, key)
+  end
+  return nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Config
+----------------------------------------------------------------------------------------------------------------------
+
+-- Reads the ltx: [settings] and the categories. The old table of categories is replaced
+function init()
+  categories = {}
+  local ini = ini_file(INI_NAME)
+  if not ini:section_exist("categories") then
+    utils.warn("[addon:%s] %s: no section [categories], the compass has no marks", ADDON_ID, INI_NAME)
+    return
+  end
+  -- normalized to (-pi, pi]
+  north_offset = math.fmod(math.rad(tonumber(ini_str(ini, "settings", "north_offset_deg")) or 0), 2 * math.pi)
+  if north_offset > math.pi then
+    north_offset = north_offset - 2 * math.pi
+  elseif north_offset <= -math.pi then
+    north_offset = north_offset + 2 * math.pi
+  end
+  local ids = split(ini_str(ini, "categories", "list"))
+  for i = 1, #ids do
+    local id = ids[i]
+    if ini:section_exist(id) then
+      local rgb = split(ini_str(ini, id, "color"))
+      local shape = ini_str(ini, id, "shape") or DEFAULT_SHAPE
+      local texture = ini_str(ini, id, "texture")
+      categories[#categories + 1] = {
+        id = id,
+        types = split(ini_str(ini, id, "types")),
+        tex = texture or SHAPES[shape] or SHAPES[DEFAULT_SHAPE],
+        texture = texture ~= nil,
+        size = tonumber(ini_str(ini, id, "size")) or DEFAULT_SIZE,
+        r = tonumber(rgb[1]) or 255,
+        g = tonumber(rgb[2]) or 255,
+        b = tonumber(rgb[3]) or 255,
+        maxd = tonumber(ini_str(ini, id, "max_dist")) or 300,
+        opt = ini_str(ini, id, "opt"),
+        dist_opt = ini_str(ini, id, "dist_opt"),
+        waypoints = ini_str(ini, id, "source") == "waypoints",
+        fallback = ini_str(ini, id, "fallback")
+      }
+    else
+      utils.warn("[addon:%s] %s: category [%s] has no section", ADDON_ID, INI_NAME, id)
+    end
+  end
+  log("config: %d categories", #categories)
+end
+
+-- The options table of the main module (read here, never written)
+function set_config(t)
+  cfg = t
+end
+
+-- The angle (rad) of the north on the level: the world direction of the compass north is atan2(x, z) = this value
+function north()
+  return north_offset
+end
+
+function count()
+  return n
+end
+
+-- true - the engine can list the map spots (the full mode); false - the reduced mode
+function full_mode()
+  return level.map_spots ~= nil
+end
+
+function shutdown()
+  n = 0
+  categories = {}
+  entries = {}
+  wp_cat = nil
+  wp_colors = nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Positions
+----------------------------------------------------------------------------------------------------------------------
+
+-- x, z of an object on the CURRENT level, nil - the object does not exist or is on another level
+local function object_xz(id)
+  local obj = level.object_by_id(id)
+  if obj then
+    local p = obj:position()
+    return p.x, p.z
+  end
+  local se_obj = alife_object(id)
+  if not se_obj then
+    return nil
+  end
+  local gvid = se_obj.m_game_vertex_id
+  local gg = game_graph()
+  if gvid == nil or not gg:valid_vertex_id(gvid) then
+    return nil
+  end
+  if alife():level_name(gg:vertex(gvid):level_id()) ~= cur_level then
+    return nil
+  end
+  local p = se_obj.position
+  return p.x, p.z
+end
+
+local function category_distance(cat)
+  if cat.dist_opt then
+    local v = tonumber(cfg[cat.dist_opt])
+    if v then
+      return v
+    end
+  end
+  return cat.maxd
+end
+
+local function push(x, z, cat, r, g, b)
+  if n >= MAX_COLLECT then
+    return
+  end
+  -- the range is checked here: the marks that are too far do not use the places of MAX_COLLECT
+  local maxd = category_distance(cat)
+  local dx, dz = x - cur_ax, z - cur_az
+  local d = math.sqrt(dx * dx + dz * dz)
+  if d > maxd * DROP_FACTOR then
+    return
+  end
+  n = n + 1
+  local e = entries[n]
+  if not e then
+    e = {}
+    entries[n] = e
+  end
+  e.x, e.z, e.cat, e.r, e.g, e.b = x, z, cat, r, g, b
+  e.maxd = maxd
+  e.d = d
+end
+
+-- A role spot of the base may sit on a squad (sim_squad.script): its members are marked as seen, so the relation
+-- categories (they come later in the list) do not put a triangle next to the role icon
+local function mark_members_seen(id)
+  local se_obj = alife_object(id)
+  if se_obj and se_obj:clsid() == clsid.online_offline_group_s then
+    for member in se_obj:squad_members() do
+      seen[member.id] = true
+    end
+  end
+end
+
+local function add_object(id, cat)
+  if seen[id] then
+    return
+  end
+  local x, z = object_xz(id)
+  if x then
+    seen[id] = true
+    push(x, z, cat, cat.r, cat.g, cat.b)
+    if cat.texture then
+      mark_members_seen(id)
+    end
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Own marks (gwd_waypoints)
+----------------------------------------------------------------------------------------------------------------------
+
+local function wp_each(mark_id, mark)
+  if seen[mark.obj_id] then
+    return
+  end
+  local x, z
+  if mark.anchor == "spot" then
+    -- a note on an object that may move (a squad ...): the position of the object, not the saved one
+    x, z = object_xz(mark.obj_id)
+  elseif mark.level == cur_level then
+    x, z = mark.x, mark.z
+  end
+  if x == nil or z == nil then
+    return
+  end
+  seen[mark.obj_id] = true
+  local c = wp_colors and wp_colors[mark.color]
+  if c then
+    push(x, z, wp_cat, c.r, c.g, c.b)
+  else
+    push(x, z, wp_cat, wp_cat.r, wp_cat.g, wp_cat.b)
+  end
+end
+
+-- true - the marks of gwd_waypoints are listed through its export
+local function add_waypoints(cat)
+  if not addons.is_loaded("gwd_waypoints") then
+    return false
+  end
+  local core = gwd_waypoints_core
+  if core == nil or core.each == nil then
+    return false
+  end
+  wp_cat = cat
+  wp_colors = core.COLORS
+  core.each(wp_each)
+  return true
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Reduced mode (an engine without level.map_spots)
+----------------------------------------------------------------------------------------------------------------------
+
+local function fallback_tasks(cat)
+  -- Native tasks (task_manager): the current target of a task taken by the player
+  local tm = task_manager.get_task_manager()
+  if tm and tm.task_info then
+    for _, tsk in pairs(tm.task_info) do
+      if tsk.status == "selected" and tsk.forced_status == nil and type(tsk.current_target) == "number" then
+        add_object(tsk.current_target, cat)
+      end
+    end
+  end
+  -- Tasks of addons: only the turn-in point of a task that is ready (the registry gives no other targets)
+  if addons.tasks and addons.tasks.list then
+    local ids = addons.tasks.list({status = "ready"})
+    for i = 1, #ids do
+      local t = addons.tasks.get(ids[i])
+      local rid = t and t:return_target()
+      if rid then
+        add_object(rid, cat)
+      end
+    end
+  end
+end
+
+local function fallback_treasure(cat)
+  -- an engine older than level.objects_in_radius: no stashes in the reduced mode
+  if not db.actor or level.objects_in_radius == nil then
+    return
+  end
+  local boxes = level.objects_in_radius(db.actor:position(), category_distance(cat), clsid.inventory_box)
+  for i = 1, #boxes do
+    local id = boxes[i]:id()
+    for t = 1, #cat.types do
+      if level.map_has_object_spot(id, cat.types[t]) ~= 0 then
+        add_object(id, cat)
+        break
+      end
+    end
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Rebuild
+----------------------------------------------------------------------------------------------------------------------
+
+-- Insertion sort of entries[1..n] by the distance: n <= MAX_COLLECT, and entries above n keep stale tables
+local function sort_by_distance()
+  for i = 2, n do
+    local e = entries[i]
+    local j = i - 1
+    while j >= 1 and entries[j].d > e.d do
+      entries[j + 1] = entries[j]
+      j = j - 1
+    end
+    entries[j + 1] = e
+  end
+end
+
+-- Collects the list for the player at (ax, az); the marks beyond their limits are dropped in push, the rest is sorted
+-- by the distance and cut to MAX_MARKS
+function rebuild(ax, az)
+  n = 0
+  cur_ax, cur_az = ax, az
+  for k in pairs(seen) do
+    seen[k] = nil
+  end
+  cur_level = level.name()
+  local full = level.map_spots ~= nil
+  for ci = 1, #categories do
+    local cat = categories[ci]
+    if not cat.opt or cfg[cat.opt] ~= false then
+      if cat.waypoints then
+        add_waypoints(cat)
+      end
+      if full then
+        for ti = 1, #cat.types do
+          local list = level.map_spots(cat.types[ti])
+          for k = 1, #list do
+            add_object(list[k].id, cat)
+          end
+        end
+      elseif cat.fallback == "tasks" then
+        fallback_tasks(cat)
+      elseif cat.fallback == "treasure" then
+        fallback_treasure(cat)
+      end
+    end
+  end
+  -- the distances were set (and the far marks dropped) in push
+  sort_by_distance()
+  if n > MAX_MARKS then
+    n = MAX_MARKS
+  end
+end

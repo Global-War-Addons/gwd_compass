@@ -1,0 +1,442 @@
+-- gwd_compass_main - entry point of the gwd_compass addon: a tactical compass tape at the top of the HUD.
+--
+-- What the player sees: a horizontal tape (the compass directions N, NE, E ... and the marks: tasks, stashes, own marks
+-- of gwd_waypoints, unique NPCs, optionally the relation triangles of NPCs and bodies). The marks move when the camera turns, fade with the
+-- distance; a mark that is out of the tape (more than 90 degrees away) sticks to the edge as an arrow. The mark in the
+-- middle of the tape shows the exact distance under the tape. The tape is hidden in the inventory / PDA / dialogs and
+-- when the HUD is off.
+--
+-- How it works:
+--   * addons.register_hud_widget (the base keeps the window on the HUD): visible() every UPDATE_PERIOD_MS checks the
+--     options and the hiding; update() puts the pooled windows (created once per level in create()) on the tape. No
+--     tables or strings are made in update(): positions, colours and texts are set only when they changed.
+--   * The list of marks (gwd_compass_sources.rebuild) is rebuilt once per second and at the next update after the
+--     events map_spot_on_added / map_spot_on_removed (the engine sends them on the next logic frame). The azimuth is measured from the camera direction
+--     (device().cam_dir): game.world2ui is not needed.
+-- on_unload takes everything back: the widget, the subscriptions.
+--
+-- Logs: utils.debug (-logs / -dbgdev), lines start with [addon:gwd_compass].
+
+local ADDON_ID = "gwd_compass"
+
+local OPT_TAB = "gwd_compass"
+local OPT_TAB_ORDER = 995
+local WIDGET_ID = "gwd_compass_hud"
+
+-- The period of visible() / update() of the widget, ms: 25 times per second
+local UPDATE_PERIOD_MS = 40
+-- The mark list is rebuilt this often (and by the events)
+local REBUILD_PERIOD_MS = 1000
+-- The options are read this often (they are read in visible(): it is called while the tape is hidden too)
+local OPT_READ_PERIOD_MS = 500
+
+-- The tape shows 90 degrees to each side of the view direction
+local HALF_SPAN = math.pi / 2
+local TWO_PI = math.pi * 2
+-- A mark within this angle from the middle is "in the middle": its distance is shown under the tape
+local CENTER_REL = math.rad(4) / HALF_SPAN
+
+-- The sizes of the XML templates (gwd_compass.xml; the layout of the tape is set from here)
+local BAR_H = 32
+local ICON = 24
+local LABEL_W = 44
+local LABEL_H = 20
+local CENTER_W = 14
+local DIST_W = 120
+
+local MIN_ALPHA = 110
+local EDGE_ALPHA_STEP = 8
+
+local TEX_ARROW_R = "ui\\ui_gwd_compass_arrow_r"
+local TEX_ARROW_L = "ui\\ui_gwd_compass_arrow_l"
+local TEX_DIAMOND = "ui\\ui_gwd_compass_mark_diamond"
+
+-- The compass directions: the angle from the north (rad), the string id, the colour (r, g, b), the alpha
+local DIRS = {
+  {0, "st_gwd_compass_dir_n", 255, 100, 80, 255},
+  {math.pi * 0.25, "st_gwd_compass_dir_ne", 200, 200, 190, 140},
+  {math.pi * 0.5, "st_gwd_compass_dir_e", 235, 235, 225, 255},
+  {math.pi * 0.75, "st_gwd_compass_dir_se", 200, 200, 190, 140},
+  {math.pi, "st_gwd_compass_dir_s", 235, 235, 225, 255},
+  {math.pi * 1.25, "st_gwd_compass_dir_sw", 200, 200, 190, 140},
+  {math.pi * 1.5, "st_gwd_compass_dir_w", 235, 235, 225, 255},
+  {math.pi * 1.75, "st_gwd_compass_dir_nw", 200, 200, 190, 140}
+}
+
+-- The options: name -> {type, default}. The key for addons.options is "<tab>:gwd_compass_<name>"
+local OPTIONS = {
+  {"enabled", "check", true},
+  {"hide_in_dialogs", "check", true},
+  {"show_distance", "check", true},
+  {"fade_by_distance", "check", true},
+  {"edge_arrows", "check", true},
+  {"show_tasks", "check", true},
+  {"show_treasures", "check", true},
+  {"show_marks", "check", true},
+  {"show_unique", "check", true},
+  {"show_relations", "check", false},
+  {"show_bodies", "check", false},
+  {"pos_y", "track", 64, 56, 300}, -- the minimum keeps the tape under the text of the waves at the top of the screen
+  {"width", "track", 700, 300, 1000},
+  {"max_dist_task", "track", 800, 100, 3000},
+  {"max_dist_treasure", "track", 150, 50, 1000}
+}
+
+local sources = gwd_compass_sources
+
+-- The options (read in visible(); shared with gwd_compass_sources, which reads show_* and max_dist_*)
+local cfg = {}
+local opt_keys = {}
+local next_opt_read = 0
+-- Console flag hud_draw: the tape is hidden when the HUD is off (read together with the options)
+local hud_on = true
+
+-- The window state of the level: {wnd, bar, center, dist, labels, slots, ...}; nil - no window now
+local ui = nil
+local dirty = true
+local next_rebuild = 0
+local subscribed = false
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] " .. fmt, ...)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Options
+----------------------------------------------------------------------------------------------------------------------
+
+local function read_options()
+  for i = 1, #OPTIONS do
+    local name = OPTIONS[i][1]
+    local v = addons.options.get(opt_keys[name])
+    if v == nil then
+      v = OPTIONS[i][3]
+    end
+    if name == "pos_y" or name == "width" then
+      v = tonumber(v) or OPTIONS[i][3]
+      -- a value saved by an older version may be below the minimum of the track now (the tape covered the wave text)
+      v = math.max(v, OPTIONS[i][4])
+      if ui and cfg[name] ~= v then
+        ui.relayout = true
+      end
+    end
+    cfg[name] = v
+  end
+  -- the keys of sources.cfg: show_tasks -> category option names of the ltx are "show_tasks" ..., distances too
+  cfg.max_dist_task = tonumber(cfg.max_dist_task)
+  cfg.max_dist_treasure = tonumber(cfg.max_dist_treasure)
+  local console = get_console()
+  hud_on = console == nil or console:get_bool("hud_draw") ~= false
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The window (create once per level)
+----------------------------------------------------------------------------------------------------------------------
+
+-- Puts the tape by the options (called from update when pos_y / width changed, and once after the creation)
+local function layout(s)
+  s.relayout = false
+  local w = cfg.width
+  s.half_bar = w / 2
+  s.half_w = w / 2 - ICON / 2 - 2
+  s.y_label = cfg.pos_y + (BAR_H - LABEL_H) / 2
+  -- The HUD is 1024x768 stretched over the screen: on a wide screen a square of the HUD is wider than high
+  local dev = device()
+  s.kx = (1024 / 768) / (dev.width / dev.height)
+  s.bar:SetWndPos(math.floor(512 - w / 2), cfg.pos_y)
+  s.bar:SetWndSize(w, BAR_H)
+  s.center:SetWndPos(512 - CENTER_W / 2, cfg.pos_y - CENTER_W / 2 - 2)
+  s.dist:SetWndPos(512 - DIST_W / 2, cfg.pos_y + BAR_H + 2)
+  -- the cached positions are stale
+  for i = 1, #s.slots do
+    s.slots[i].x = nil
+  end
+  for i = 1, #s.labels do
+    s.labels[i].x = nil
+  end
+end
+
+local function create(id)
+  dirty = true
+  next_rebuild = 0
+  read_options()
+  local wnd, xml = addons.hud_window("gwd_compass.xml")
+  local s = {
+    wnd = wnd,
+    slots = {},
+    labels = {},
+    relayout = true,
+    dist_val = nil,
+    dist_shown = false,
+    dist_fmt = game.translate_string("st_gwd_compass_dist_fmt"),
+    shown_slots = 0
+  }
+  s.bar = xml:InitStatic("gwd_cmp_bar", wnd)
+  for i = 1, #DIRS do
+    local d = DIRS[i]
+    local label = xml:InitStatic("gwd_cmp_label", wnd)
+    label:SetText(game.translate_string(d[2]))
+    label:SetTextColor(d[6], d[3], d[4], d[5])
+    label:Show(false)
+    s.labels[i] = {wnd = label, x = nil, shown = false}
+  end
+  for i = 1, sources.MAX_MARKS do
+    local icon = xml:InitStatic("gwd_cmp_mark", wnd)
+    icon:Show(false)
+    s.slots[i] = {wnd = icon, tex = TEX_DIAMOND, x = nil, w = ICON, h = ICON, col = nil, shown = false}
+  end
+  s.center = xml:InitStatic("gwd_cmp_center", wnd)
+  s.dist = xml:InitStatic("gwd_cmp_dist", wnd)
+  s.dist:Show(false)
+  layout(s)
+  ui = s
+  log("tape created: %s", sources.full_mode() and "full mode (level.map_spots)" or "reduced mode (no level.map_spots)")
+  return wnd
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- visible / update
+----------------------------------------------------------------------------------------------------------------------
+
+local function visible(id)
+  local now = time_global()
+  if now >= next_opt_read then
+    next_opt_read = now + OPT_READ_PERIOD_MS
+    read_options()
+  end
+  if not cfg.enabled or not hud_on then
+    return false
+  end
+  local actor = db.actor
+  if not actor or not actor:alive() then
+    return false
+  end
+  if cfg.hide_in_dialogs and level.main_input_receiver() ~= nil then
+    return false
+  end
+  return true
+end
+
+-- Any angle wrapped to (-pi, pi] (fmod first: the argument may be several turns off)
+local function wrap(a)
+  a = math.fmod(a, TWO_PI)
+  if a > math.pi then
+    return a - TWO_PI
+  elseif a < -math.pi then
+    return a + TWO_PI
+  end
+  return a
+end
+
+local function hide_slot(slot)
+  if slot.shown then
+    slot.wnd:Show(false)
+    slot.shown = false
+  end
+end
+
+local function update_labels(s, cam)
+  local north = sources.north()
+  local reach = s.half_bar - 6
+  for i = 1, #DIRS do
+    local label = s.labels[i]
+    local rel = wrap(DIRS[i][1] + north - cam) / HALF_SPAN
+    if rel > 1 or rel < -1 then
+      if label.shown then
+        label.wnd:Show(false)
+        label.shown = false
+      end
+    else
+      local x = math.floor(512 + rel * reach - LABEL_W / 2)
+      if label.x ~= x then
+        label.wnd:SetWndPos(x, s.y_label)
+        label.x = x
+      end
+      if not label.shown then
+        label.wnd:Show(true)
+        label.shown = true
+      end
+    end
+  end
+end
+
+local function update(wnd, delta_ms, id)
+  local s = ui
+  if not s or s.wnd ~= wnd then
+    return
+  end
+  local actor = db.actor
+  if not actor then
+    return
+  end
+  if s.relayout then
+    layout(s)
+  end
+  local apos = actor:position()
+  local ax, az = apos.x, apos.z
+  local now = time_global()
+  if dirty or now >= next_rebuild then
+    dirty = false
+    next_rebuild = now + REBUILD_PERIOD_MS
+    sources.rebuild(ax, az)
+  end
+
+  local dir = device().cam_dir
+  local cam = math.atan2(dir.x, dir.z)
+  update_labels(s, cam)
+
+  local entries = sources.entries
+  local count = sources.count()
+  local slots = s.slots
+  local fade = cfg.fade_by_distance
+  local arrows = cfg.edge_arrows
+  local best_d = nil
+  local best_abs = CENTER_REL
+  for i = 1, count do
+    local e = entries[i]
+    local slot = slots[i]
+    local dx, dz = e.x - ax, e.z - az
+    local dist = math.sqrt(dx * dx + dz * dz)
+    if dist > e.maxd then
+      hide_slot(slot)
+    else
+      local rel = wrap(math.atan2(dx, dz) - cam) / HALF_SPAN
+      local edge = 0
+      if rel > 1 then
+        rel, edge = 1, 1
+      elseif rel < -1 then
+        rel, edge = -1, -1
+      end
+      if edge ~= 0 and not arrows then
+        hide_slot(slot)
+      else
+        local tex = e.cat.tex
+        if edge > 0 then
+          tex = TEX_ARROW_R
+        elseif edge < 0 then
+          tex = TEX_ARROW_L
+        end
+        if slot.tex ~= tex then
+          slot.wnd:InitTexture(tex)
+          slot.tex = tex
+        end
+        -- the size of the category; the width is narrowed by the stretch of the 1024x768 HUD (a square stays square)
+        local h = e.cat.size
+        local w = math.floor(h * s.kx + 0.5)
+        if slot.h ~= h or slot.w ~= w then
+          slot.wnd:SetWndSize(w, h)
+          slot.h, slot.w = h, w
+          slot.x = nil
+        end
+        local x = math.floor(512 + rel * s.half_w - w / 2)
+        if slot.x ~= x then
+          slot.wnd:SetWndPos(x, math.floor(cfg.pos_y + (BAR_H - h) / 2))
+          slot.x = x
+        end
+        local a = 255
+        if fade then
+          a = 255 - math.floor((255 - MIN_ALPHA) * dist / e.maxd / EDGE_ALPHA_STEP) * EDGE_ALPHA_STEP
+        end
+        local col = GetARGB(a, e.r, e.g, e.b)
+        if slot.col ~= col then
+          slot.wnd:SetTextureColor(col)
+          slot.col = col
+        end
+        if not slot.shown then
+          slot.wnd:Show(true)
+          slot.shown = true
+        end
+        if edge == 0 then
+          local ar = rel < 0 and -rel or rel
+          if ar < best_abs then
+            best_abs = ar
+            best_d = dist
+          end
+        end
+      end
+    end
+  end
+  for i = count + 1, s.shown_slots do
+    hide_slot(slots[i])
+  end
+  s.shown_slots = count
+
+  -- The distance of the mark in the middle
+  if best_d and cfg.show_distance then
+    local d = math.floor(best_d + 0.5)
+    if s.dist_val ~= d then
+      s.dist_val = d
+      s.dist:SetText(strformat(s.dist_fmt, d))
+    end
+    if not s.dist_shown then
+      s.dist:Show(true)
+      s.dist_shown = true
+    end
+  elseif s.dist_shown then
+    s.dist:Show(false)
+    s.dist_shown = false
+    s.dist_val = nil
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Events
+----------------------------------------------------------------------------------------------------------------------
+
+-- A spot appeared / disappeared: the list is rebuilt at the next update (not here: many events come in a row)
+local function on_spot_changed(id, spot_type)
+  dirty = true
+end
+
+local function on_net_destroy()
+  ui = nil
+end
+
+function on_load(ctx)
+  log("on_load: version %s", ctx.version)
+
+  addons.options.register_tab({id = OPT_TAB, order = OPT_TAB_ORDER})
+  for i = 1, #OPTIONS do
+    local o = OPTIONS[i]
+    opt_keys[o[1]] = OPT_TAB .. ":" .. ADDON_ID .. "_" .. o[1]
+    -- Ids carry the addon prefix: the label of a row is the string ui_mm_<id>, the hint - ui_mm_<id>_hint
+    local desc = {id = ADDON_ID .. "_" .. o[1], typ = o[2], default = o[3]}
+    if o[2] == "track" then
+      desc.min = o[4]
+      desc.max = o[5]
+      desc.value_display = true
+    end
+    addons.options.register(OPT_TAB, desc)
+  end
+
+  sources.init()
+  sources.set_config(cfg)
+  read_options()
+
+  RegisterScriptCallback("map_spot_on_added", on_spot_changed)
+  RegisterScriptCallback("map_spot_on_removed", on_spot_changed)
+  RegisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+  subscribed = true
+
+  addons.register_hud_widget({
+    id = WIDGET_ID,
+    create = create,
+    update = update,
+    visible = visible,
+    period = UPDATE_PERIOD_MS,
+    order = 200
+  })
+end
+
+-- Everything is registered by this module and goes away with it; addon_reload removes the widget itself too
+function on_unload(ctx)
+  addons.unregister_hud_widget(WIDGET_ID)
+  if subscribed then
+    UnregisterScriptCallback("map_spot_on_added", on_spot_changed)
+    UnregisterScriptCallback("map_spot_on_removed", on_spot_changed)
+    UnregisterScriptCallback("actor_on_net_destroy", on_net_destroy)
+    subscribed = false
+  end
+  ui = nil
+  sources.shutdown()
+end
